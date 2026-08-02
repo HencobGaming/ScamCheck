@@ -5,13 +5,44 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# ----------------------------------------------------------------------
+# Configuration
+# ----------------------------------------------------------------------
+
 $MaxTimeSeconds = 15
 $ConnectTimeoutSeconds = 5
 $MaxRedirects = 5
 $BodyLimitBytes = 32768
 
+$TorHost = "127.0.0.1"
+$TorPort = 9150
+$TorProxy = "socks5h://${TorHost}:${TorPort}"
+
 $RiskScore = 0
 $Findings = [System.Collections.Generic.List[string]]::new()
+$TempDirectory = $null
+
+
+# ----------------------------------------------------------------------
+# Display and utility functions
+# ----------------------------------------------------------------------
+
+function Wait-ForScamCheckExit {
+    Write-Host ""
+    Read-Host "Press Enter to close ScamCheck"
+}
+
+function Stop-ScamCheck {
+    param(
+        [string]$Message
+    )
+
+    Write-Host ""
+    Write-Host "ERROR: $Message" -ForegroundColor Red
+
+    Wait-ForScamCheckExit
+    exit 1
+}
 
 function Add-RedFlag {
     param(
@@ -59,6 +90,11 @@ function Get-UrlHostname {
     }
 }
 
+
+# ----------------------------------------------------------------------
+# IP address checks
+# ----------------------------------------------------------------------
+
 function Test-PrivateIpAddress {
     param(
         [string]$Address
@@ -71,7 +107,10 @@ function Test-PrivateIpAddress {
         return $false
     }
 
-    if ($Ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+    if (
+        $Ip.AddressFamily -eq
+        [System.Net.Sockets.AddressFamily]::InterNetwork
+    ) {
         $Bytes = $Ip.GetAddressBytes()
 
         if ($Bytes[0] -eq 10) {
@@ -82,11 +121,17 @@ function Test-PrivateIpAddress {
             return $true
         }
 
-        if ($Bytes[0] -eq 169 -and $Bytes[1] -eq 254) {
+        if (
+            $Bytes[0] -eq 169 -and
+            $Bytes[1] -eq 254
+        ) {
             return $true
         }
 
-        if ($Bytes[0] -eq 192 -and $Bytes[1] -eq 168) {
+        if (
+            $Bytes[0] -eq 192 -and
+            $Bytes[1] -eq 168
+        ) {
             return $true
         }
 
@@ -101,7 +146,10 @@ function Test-PrivateIpAddress {
         return $false
     }
 
-    if ($Ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+    if (
+        $Ip.AddressFamily -eq
+        [System.Net.Sockets.AddressFamily]::InterNetworkV6
+    ) {
         if ([System.Net.IPAddress]::IsLoopback($Ip)) {
             return $true
         }
@@ -114,7 +162,10 @@ function Test-PrivateIpAddress {
         }
 
         # fe80::/10
-        if ($Bytes[0] -eq 0xFE -and (($Bytes[1] -band 0xC0) -eq 0x80)) {
+        if (
+            $Bytes[0] -eq 0xFE -and
+            (($Bytes[1] -band 0xC0) -eq 0x80)
+        ) {
             return $true
         }
     }
@@ -122,34 +173,40 @@ function Test-PrivateIpAddress {
     return $false
 }
 
+
+# ----------------------------------------------------------------------
+# Domain and brand checks
+# ----------------------------------------------------------------------
+
 function Test-BrandImpersonation {
     param(
         [string]$Hostname
     )
 
     $Brands = @{
-        "amazon"     = "amazon.com"
-        "apple"      = "apple.com"
-        "chase"      = "chase.com"
-        "coinbase"   = "coinbase.com"
-        "discord"    = "discord.com"
-        "docusign"   = "docusign.com"
-        "dropbox"    = "dropbox.com"
-        "facebook"   = "facebook.com"
-        "fedex"      = "fedex.com"
-        "github"     = "github.com"
-        "google"     = "google.com"
-        "instagram"  = "instagram.com"
-        "linkedin"   = "linkedin.com"
-        "microsoft"  = "microsoft.com"
-        "netflix"    = "netflix.com"
-        "paypal"     = "paypal.com"
-        "steam"      = "steampowered.com"
-        "tiktok"     = "tiktok.com"
-        "ups"        = "ups.com"
-        "usps"       = "usps.com"
-        "walmart"    = "walmart.com"
-        "yahoo"      = "yahoo.com"
+        "amazon"        = "amazon.com"
+        "apple"         = "apple.com"
+        "bankofamerica" = "bankofamerica.com"
+        "chase"         = "chase.com"
+        "coinbase"      = "coinbase.com"
+        "discord"       = "discord.com"
+        "docusign"      = "docusign.com"
+        "dropbox"       = "dropbox.com"
+        "facebook"      = "facebook.com"
+        "fedex"         = "fedex.com"
+        "github"        = "github.com"
+        "google"        = "google.com"
+        "instagram"     = "instagram.com"
+        "linkedin"      = "linkedin.com"
+        "microsoft"     = "microsoft.com"
+        "netflix"       = "netflix.com"
+        "paypal"        = "paypal.com"
+        "steam"         = "steampowered.com"
+        "tiktok"        = "tiktok.com"
+        "ups"           = "ups.com"
+        "usps"          = "usps.com"
+        "walmart"       = "walmart.com"
+        "yahoo"         = "yahoo.com"
     }
 
     $CompactHostname = $Hostname -replace '[.\-]', ''
@@ -194,12 +251,13 @@ function Test-Hostname {
         $Hostname.Contains(".xn--")
     ) {
         Add-RedFlag 25 (
-            "The domain contains Punycode and may use lookalike Unicode characters."
+            "The domain contains Punycode and may use lookalike characters."
         )
     }
 
-    $HyphenCount = (
-        [regex]::Matches($Hostname, "-")
+    $HyphenCount = [regex]::Matches(
+        $Hostname,
+        "-"
     ).Count
 
     if ($HyphenCount -ge 2) {
@@ -213,7 +271,9 @@ function Test-Hostname {
     $LabelCount = $Hostname.Split(".").Count
 
     if ($LabelCount -ge 5) {
-        Add-RedFlag 8 "The URL has an unusually deep subdomain structure."
+        Add-RedFlag 8 (
+            "The URL has an unusually deep subdomain structure."
+        )
     }
 
     $SuspiciousTerms = @(
@@ -221,6 +281,7 @@ function Test-Hostname {
         "auth",
         "billing",
         "confirm",
+        "invoice",
         "login",
         "payment",
         "recover",
@@ -251,6 +312,11 @@ function Test-Hostname {
     Test-BrandImpersonation -Hostname $Hostname
 }
 
+
+# ----------------------------------------------------------------------
+# Header checks
+# ----------------------------------------------------------------------
+
 function Test-ResponseHeaders {
     param(
         [string]$HeaderPath
@@ -260,23 +326,41 @@ function Test-ResponseHeaders {
         return
     }
 
-    $Headers = Get-Content $HeaderPath -Raw -ErrorAction SilentlyContinue
+    try {
+        $Headers = Get-Content `
+            -Path $HeaderPath `
+            -Raw `
+            -ErrorAction Stop
+    }
+    catch {
+        return
+    }
 
     if ($Headers -match '(?im)^location:\s*http://') {
-        Add-RedFlag 10 "A redirect points to an unencrypted HTTP address."
+        Add-RedFlag 10 (
+            "A redirect points to an unencrypted HTTP address."
+        )
     }
 
     if ($Headers -match '(?im)^content-disposition:.*attachment') {
-        Add-RedFlag 15 "The server attempts to return a file attachment."
+        Add-RedFlag 15 (
+            "The server attempts to return a file attachment."
+        )
     }
 
-    if (
-        $Headers -match
-        '(?im)^content-type:.*(application/octet-stream|' +
+    $BinaryContentPattern = (
+        '(?im)^content-type:.*(' +
+        'application/octet-stream|' +
         'application/x-msdownload|' +
-        'application/vnd\.android\.package-archive)'
-    ) {
-        Add-RedFlag 30 "The server reports an executable or binary download."
+        'application/vnd\.android\.package-archive|' +
+        'application/x-executable' +
+        ')'
+    )
+
+    if ($Headers -match $BinaryContentPattern) {
+        Add-RedFlag 30 (
+            "The server reports an executable or binary download."
+        )
     }
 
     if ($Headers -match '(?im)^set-cookie:.*(session|auth|token)') {
@@ -286,20 +370,30 @@ function Test-ResponseHeaders {
     }
 }
 
+
+# ----------------------------------------------------------------------
+# Page text checks
+# ----------------------------------------------------------------------
+
 function Test-PageContent {
     param(
         [string]$BodyPath
     )
 
-    if (
-        -not (Test-Path $BodyPath) -or
-        (Get-Item $BodyPath).Length -eq 0
-    ) {
+    if (-not (Test-Path $BodyPath)) {
+        return
+    }
+
+    if ((Get-Item $BodyPath).Length -eq 0) {
         return
     }
 
     try {
-        $Body = Get-Content $BodyPath -Raw -ErrorAction Stop
+        $Body = Get-Content `
+            -Path $BodyPath `
+            -Raw `
+            -ErrorAction Stop
+
         $LowerBody = $Body.ToLowerInvariant()
     }
     catch {
@@ -311,10 +405,12 @@ function Test-PageContent {
         "urgent",
         "immediate action",
         "final warning",
+        "last chance",
         "account suspended",
         "account has been suspended",
         "account locked",
         "within 24 hours",
+        "within 48 hours",
         "verify immediately"
     )
 
@@ -325,7 +421,9 @@ function Test-PageContent {
         "verify your identity",
         "confirm your identity",
         "update your payment",
-        "security verification"
+        "security verification",
+        "login to verify",
+        "log in to verify"
     )
 
     $PaymentTerms = @(
@@ -336,7 +434,8 @@ function Test-PageContent {
         "bitcoin",
         "cryptocurrency",
         "processing fee",
-        "release fee"
+        "release fee",
+        "advance fee"
     )
 
     $RewardTerms = @(
@@ -345,7 +444,8 @@ function Test-PageContent {
         "claim your prize",
         "selected as a winner",
         "unclaimed funds",
-        "inheritance"
+        "inheritance",
+        "lottery winner"
     )
 
     $UrgencyFound = $false
@@ -382,7 +482,9 @@ function Test-PageContent {
     }
 
     if ($UrgencyFound) {
-        Add-RedFlag 15 "Urgency or account-pressure language appears on the page."
+        Add-RedFlag 15 (
+            "Urgency or account-pressure language appears on the page."
+        )
     }
 
     if ($CredentialsFound) {
@@ -392,20 +494,31 @@ function Test-PageContent {
     }
 
     if ($PaymentFound) {
-        Add-RedFlag 25 "The page contains suspicious payment language."
+        Add-RedFlag 25 (
+            "The page contains suspicious payment language."
+        )
     }
 
     if ($RewardFound) {
-        Add-RedFlag 18 "The page contains unexpected prize or reward language."
+        Add-RedFlag 18 (
+            "The page contains unexpected prize or reward language."
+        )
     }
 
     if (
         $Body -match
         '(?i)<input[^>]+type\s*=\s*["'']?(password|hidden)'
     ) {
-        Add-RedFlag 12 "The page contains password or hidden form fields."
+        Add-RedFlag 12 (
+            "The page contains password or hidden form fields."
+        )
     }
 }
+
+
+# ----------------------------------------------------------------------
+# Report and metadata functions
+# ----------------------------------------------------------------------
 
 function Get-RiskClassification {
     param(
@@ -431,7 +544,7 @@ function Get-RiskClassification {
     return "NO OBVIOUS RED FLAGS"
 }
 
-function Convert-CurlMetadata {
+function ConvertFrom-CurlMetadata {
     param(
         [string]$MetadataPath
     )
@@ -451,78 +564,226 @@ function Convert-CurlMetadata {
     return $Result
 }
 
-if (-not $Url) {
-    $Url = Read-Host "Paste the suspicious URL"
+function Add-CurlErrorMessage {
+    param(
+        [int]$ExitCode
+    )
+
+    switch ($ExitCode) {
+        5 {
+            Add-RedFlag 8 (
+                "The proxy hostname could not be resolved."
+            )
+        }
+
+        6 {
+            Add-RedFlag 8 (
+                "The website hostname could not be resolved."
+            )
+        }
+
+        7 {
+            Add-RedFlag 8 (
+                "The connection could not be established. " +
+                "Tor may not be running or the website may be unavailable."
+            )
+        }
+
+        18 {
+            Add-Information (
+                "The server returned only part of the requested response."
+            )
+        }
+
+        28 {
+            Add-RedFlag 8 (
+                "The connection timed out. The website may be unavailable " +
+                "or the Tor route may be slow."
+            )
+        }
+
+        35 {
+            Add-RedFlag 15 (
+                "A secure TLS connection could not be established."
+            )
+        }
+
+        47 {
+            Add-RedFlag 10 (
+                "The website exceeded the allowed redirect limit."
+            )
+        }
+
+        52 {
+            Add-RedFlag 8 (
+                "The server returned an empty response."
+            )
+        }
+
+        56 {
+            Add-RedFlag 8 (
+                "The network connection was interrupted."
+            )
+        }
+
+        60 {
+            Add-RedFlag 25 (
+                "The website's TLS certificate could not be verified."
+            )
+        }
+
+        97 {
+            Add-RedFlag 8 (
+                "The SOCKS proxy connection failed."
+            )
+        }
+
+        default {
+            Add-RedFlag 8 (
+                "The connection failed. curl exit code: $ExitCode"
+            )
+        }
+    }
 }
 
-if ([string]::IsNullOrWhiteSpace($Url)) {
-    Write-Error "No URL was supplied."
-    exit 1
-}
 
-if (-not (Get-Command "curl.exe" -ErrorAction SilentlyContinue)) {
-    Write-Error "curl.exe could not be found."
-    exit 1
-}
-
-$Url = ConvertTo-NormalizedUrl -InputUrl $Url
+# ----------------------------------------------------------------------
+# Main program
+# ----------------------------------------------------------------------
 
 try {
-    $ParsedUri = [System.Uri]$Url
-}
-catch {
-    Write-Error "The supplied URL is not valid."
-    exit 1
-}
+    Clear-Host
 
-if ($ParsedUri.Scheme -notin @("http", "https")) {
-    Write-Error "Only HTTP and HTTPS URLs are accepted."
-    exit 1
-}
-
-$OriginalHostname = Get-UrlHostname -InputUrl $Url
-
-if (-not $OriginalHostname) {
-    Write-Error "The hostname could not be extracted."
-    exit 1
-}
-
-Test-Hostname -Hostname $OriginalHostname
-
-if ($ParsedUri.Scheme -eq "http") {
-    Add-RedFlag 10 "The submitted URL uses HTTP instead of HTTPS."
-}
-
-if ($ParsedUri.UserInfo) {
-    Add-RedFlag 25 (
-        "The URL contains user information before the hostname, which may hide " +
-        "the real destination."
-    )
-}
-
-if (
-    $ParsedUri.AbsolutePath -match
-    '\.(exe|scr|msi|bat|cmd|ps1|vbs|js|apk)$'
-) {
-    Add-RedFlag 30 (
-        "The URL appears to point directly to an executable or script file."
-    )
-}
-
-$TempDirectory = Join-Path $env:TEMP (
-    "ScamCheck-" + [guid]::NewGuid().ToString()
-)
-
-New-Item -ItemType Directory -Path $TempDirectory | Out-Null
-
-$HeaderPath = Join-Path $TempDirectory "headers.txt"
-$BodyPath = Join-Path $TempDirectory "body.txt"
-$MetadataPath = Join-Path $TempDirectory "metadata.txt"
-$ErrorPath = Join-Path $TempDirectory "curl-error.txt"
-
-try {
+    Write-Host ("=" * 72)
+    Write-Host "ScamCheck for Windows"
+    Write-Host ("=" * 72)
+    Write-Host "This utility checks a suspicious URL without opening a browser."
+    Write-Host "Connections are routed through Tor Browser."
     Write-Host ""
-    Write-Host "Connecting without opening the page in a browser..."
+
+    if (-not (Get-Command "curl.exe" -ErrorAction SilentlyContinue)) {
+        Stop-ScamCheck (
+            "curl.exe could not be found. Update Windows or install curl."
+        )
+    }
+
+    if (-not $Url) {
+        $Url = Read-Host "Paste the suspicious URL"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Url)) {
+        Stop-ScamCheck "No URL was supplied."
+    }
+
+    $Url = ConvertTo-NormalizedUrl -InputUrl $Url
+
+    try {
+        $ParsedUri = [System.Uri]$Url
+    }
+    catch {
+        Stop-ScamCheck "The supplied URL is not valid."
+    }
+
+    if ($ParsedUri.Scheme -notin @("http", "https")) {
+        Stop-ScamCheck (
+            "Only HTTP and HTTPS URLs are accepted."
+        )
+    }
+
+    $OriginalHostname = Get-UrlHostname -InputUrl $Url
+
+    if (-not $OriginalHostname) {
+        Stop-ScamCheck (
+            "The hostname could not be extracted from the URL."
+        )
+    }
+
+    Write-Host "Checking Tor proxy at ${TorHost}:${TorPort}..."
+
+    $TorClient = $null
+
+    try {
+        $TorClient = New-Object System.Net.Sockets.TcpClient
+
+        $TorConnection = $TorClient.BeginConnect(
+            $TorHost,
+            $TorPort,
+            $null,
+            $null
+        )
+
+        $TorConnected = $TorConnection.AsyncWaitHandle.WaitOne(
+            3000,
+            $false
+        )
+
+        if (-not $TorConnected) {
+            throw "Tor connection timed out."
+        }
+
+        $TorClient.EndConnect($TorConnection)
+    }
+    catch {
+        Stop-ScamCheck (
+            "Tor Browser is not available on ${TorHost}:${TorPort}. " +
+            "Open Tor Browser, connect to Tor, and run ScamCheck again."
+        )
+    }
+    finally {
+        if ($null -ne $TorClient) {
+            $TorClient.Close()
+        }
+    }
+
+    Write-Host "Tor proxy detected." -ForegroundColor Green
+    Write-Host ""
+
+    Test-Hostname -Hostname $OriginalHostname
+
+    if ($ParsedUri.Scheme -eq "http") {
+        Add-RedFlag 10 (
+            "The submitted URL uses HTTP instead of HTTPS."
+        )
+    }
+
+    if ($ParsedUri.UserInfo) {
+        Add-RedFlag 25 (
+            "The URL contains user information before the hostname, " +
+            "which may disguise the real destination."
+        )
+    }
+
+    if (
+        $ParsedUri.AbsolutePath -match
+        '\.(exe|scr|msi|bat|cmd|ps1|vbs|js|apk)$'
+    ) {
+        Add-RedFlag 30 (
+            "The URL appears to point directly to an executable or script file."
+        )
+    }
+
+    if ($Url.Length -gt 150) {
+        Add-RedFlag 8 (
+            "The complete URL is unusually long."
+        )
+    }
+
+    $TempDirectory = Join-Path $env:TEMP (
+        "ScamCheck-" + [guid]::NewGuid().ToString()
+    )
+
+    New-Item `
+        -ItemType Directory `
+        -Path $TempDirectory |
+        Out-Null
+
+    $HeaderPath = Join-Path $TempDirectory "headers.txt"
+    $BodyPath = Join-Path $TempDirectory "body.txt"
+    $MetadataPath = Join-Path $TempDirectory "metadata.txt"
+    $ErrorPath = Join-Path $TempDirectory "curl-error.txt"
+
+    Write-Host "Connecting through Tor without opening a browser..."
+    Write-Host ""
 
     $WriteFormat = @"
 http_code=%{http_code}
@@ -535,95 +796,60 @@ size_download=%{size_download}
 ssl_verify_result=%{ssl_verify_result}
 "@
 
-$CurlArguments = @(
-    "-q",
-    "--silent",
-    "--show-error",
+    $CurlArguments = @(
+        "-q",
+        "--silent",
+        "--show-error",
 
-    "--proxy", "socks5h://127.0.0.1:9150",
+        "--proxy", $TorProxy,
 
-    "--location",
-    "--max-redirs", $MaxRedirects,
-    "--connect-timeout", $ConnectTimeoutSeconds,
-    "--max-time", $MaxTimeSeconds,
-    "--proto", "=http,https",
-    "--proto-redir", "=http,https",
-    "--range", "0-$($BodyLimitBytes - 1)",
-    "--dump-header", $HeaderPath,
-    "--output", $BodyPath,
-    "--write-out", $WriteFormat,
-    $Url
-)
+        "--location",
+        "--max-redirs", $MaxRedirects,
+        "--connect-timeout", $ConnectTimeoutSeconds,
+        "--max-time", $MaxTimeSeconds,
 
-$PreviousErrorActionPreference = $ErrorActionPreference
+        "--proto", "=http,https",
+        "--proto-redir", "=http,https",
 
-try {
-    # Prevent PowerShell from printing curl's raw native error.
-    $ErrorActionPreference = "SilentlyContinue"
+        "--range", "0-$($BodyLimitBytes - 1)",
 
-    & curl.exe @CurlArguments 1> $MetadataPath 2> $ErrorPath
+        "--user-agent", "ScamCheck/1.0",
+        "--header", "Accept: text/html,*/*;q=0.8",
+        "--header", "Accept-Language:",
+        "--header", "Referer:",
 
-    $CurlExitCode = $LASTEXITCODE
-}
-finally {
-    $ErrorActionPreference = $PreviousErrorActionPreference
-}
+        "--dump-header", $HeaderPath,
+        "--output", $BodyPath,
+        "--write-out", $WriteFormat,
 
-if ($CurlExitCode -ne 0) {
-    switch ($CurlExitCode) {
-        5 {
-            Add-RedFlag 8 "The proxy hostname could not be resolved."
-        }
+        $Url
+    )
 
-        6 {
-            Add-RedFlag 8 "The website hostname could not be resolved."
-        }
+    $PreviousErrorActionPreference = $ErrorActionPreference
+    $CurlExitCode = 0
 
-        7 {
-            Add-RedFlag 8 "The connection could not be established."
-        }
+    try {
+        $ErrorActionPreference = "SilentlyContinue"
 
-        28 {
-            Add-RedFlag 8 (
-                "The connection timed out. Tor may not be connected, " +
-                "the proxy port may be incorrect, or the website may be unavailable."
-            )
-        }
+        & curl.exe @CurlArguments `
+            1> $MetadataPath `
+            2> $ErrorPath
 
-        35 {
-            Add-RedFlag 15 "A secure TLS connection could not be established."
-        }
-
-        47 {
-            Add-RedFlag 10 "The website exceeded the redirect limit."
-        }
-
-        60 {
-            Add-RedFlag 25 (
-                "The website's TLS certificate could not be verified."
-            )
-        }
-
-        default {
-            Add-RedFlag 8 (
-                "The connection failed. curl exit code: $CurlExitCode"
-            )
-        }
+        $CurlExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $PreviousErrorActionPreference
     }
 
-    if (
-        (Test-Path $ErrorPath) -and
-        (Get-Item $ErrorPath).Length -gt 0
-    ) {
-        $CurlError = (
-            Get-Content $ErrorPath -Raw
-        ).Trim() -replace '\s+', ' '
+    if ($CurlExitCode -ne 0) {
+        Add-CurlErrorMessage -ExitCode $CurlExitCode
 
-        Add-Information "Technical detail: $CurlError"
+        # Raw curl errors are intentionally not printed to the terminal.
+        # They remain temporarily available in $ErrorPath for debugging.
     }
-}
 
-    $Metadata = Convert-CurlMetadata -MetadataPath $MetadataPath
+    $Metadata = ConvertFrom-CurlMetadata `
+        -MetadataPath $MetadataPath
 
     $HttpCode = $Metadata["http_code"]
     $FinalUrl = $Metadata["url_effective"]
@@ -636,9 +862,13 @@ if ($CurlExitCode -ne 0) {
         $RedirectCount = "0"
     }
 
-    if ($RemoteIp -and (Test-PrivateIpAddress -Address $RemoteIp)) {
+    if (
+        $RemoteIp -and
+        (Test-PrivateIpAddress -Address $RemoteIp)
+    ) {
         Add-RedFlag 35 (
-            "The hostname resolved to a private or local IP address: $RemoteIp"
+            "The hostname resolved to a private or local IP address: " +
+            "$RemoteIp"
         )
     }
 
@@ -668,11 +898,18 @@ if ($CurlExitCode -ne 0) {
     }
 
     if ($HttpCode -match '^[45]') {
-        Add-Information "The server returned HTTP status $HttpCode."
+        Add-Information (
+            "The server returned HTTP status $HttpCode."
+        )
     }
 
-    if ([int]$RedirectCount -gt 0) {
-        Add-Information "The server followed $RedirectCount redirect(s)."
+    if (
+        $RedirectCount -match '^\d+$' -and
+        [int]$RedirectCount -gt 0
+    ) {
+        Add-Information (
+            "The server followed $RedirectCount redirect(s)."
+        )
     }
 
     Test-ResponseHeaders -HeaderPath $HeaderPath
@@ -682,7 +919,36 @@ if ($CurlExitCode -ne 0) {
         $RiskScore = 100
     }
 
-    $Classification = Get-RiskClassification -Score $RiskScore
+    $Classification = Get-RiskClassification `
+        -Score $RiskScore
+
+    if ($FinalUrl) {
+        $DisplayedFinalUrl = $FinalUrl
+    }
+    else {
+        $DisplayedFinalUrl = "Unavailable"
+    }
+
+    if ($RemoteIp) {
+        $DisplayedRemoteIp = $RemoteIp
+    }
+    else {
+        $DisplayedRemoteIp = "Unavailable"
+    }
+
+    if ($HttpCode -and $HttpCode -ne "000") {
+        $DisplayedHttpCode = $HttpCode
+    }
+    else {
+        $DisplayedHttpCode = "Unavailable"
+    }
+
+    if ($ContentType) {
+        $DisplayedContentType = $ContentType
+    }
+    else {
+        $DisplayedContentType = "Unavailable"
+    }
 
     Write-Host ""
     Write-Host ("=" * 72)
@@ -690,14 +956,36 @@ if ($CurlExitCode -ne 0) {
     Write-Host ("=" * 72)
     Write-Host "Submitted URL : $Url"
     Write-Host "Original host : $OriginalHostname"
-    Write-Host "Final URL     : $(if ($FinalUrl) { $FinalUrl } else { 'Unavailable' })"
-    Write-Host "Remote IP     : $(if ($RemoteIp) { $RemoteIp } else { 'Unavailable' })"
-    Write-Host "HTTP status   : $(if ($HttpCode) { $HttpCode } else { 'Unavailable' })"
-    Write-Host "Content type  : $(if ($ContentType) { $ContentType } else { 'Unavailable' })"
+    Write-Host "Final URL     : $DisplayedFinalUrl"
+    Write-Host "Remote IP     : $DisplayedRemoteIp"
+    Write-Host "HTTP status   : $DisplayedHttpCode"
+    Write-Host "Content type  : $DisplayedContentType"
     Write-Host "Redirects     : $RedirectCount"
+    Write-Host "Network route : Tor SOCKS proxy"
     Write-Host ""
-    Write-Host "Risk score    : $RiskScore/100"
-    Write-Host "Classification: $Classification"
+
+    if ($RiskScore -ge 70) {
+        Write-Host "Risk score    : $RiskScore/100" `
+            -ForegroundColor Red
+
+        Write-Host "Classification: $Classification" `
+            -ForegroundColor Red
+    }
+    elseif ($RiskScore -ge 25) {
+        Write-Host "Risk score    : $RiskScore/100" `
+            -ForegroundColor Yellow
+
+        Write-Host "Classification: $Classification" `
+            -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "Risk score    : $RiskScore/100" `
+            -ForegroundColor Green
+
+        Write-Host "Classification: $Classification" `
+            -ForegroundColor Green
+    }
+
     Write-Host ""
     Write-Host "Findings:"
 
@@ -711,15 +999,35 @@ if ($CurlExitCode -ne 0) {
     }
 
     Write-Host ""
-    Write-Host "A low score does not prove that the site is safe."
     Write-Host (
-        "For important accounts, open the official app or manually type the " +
-        "company's known website."
+        "A low score does not prove that the site is safe."
     )
+
+    Write-Host (
+        "For important accounts, manually open the official application " +
+        "or type the known website address yourself."
+    )
+
     Write-Host ("=" * 72)
 }
+catch {
+    Write-Host ""
+    Write-Host "ScamCheck encountered an unexpected error." `
+        -ForegroundColor Red
+
+    Write-Host $_.Exception.Message
+}
 finally {
-    if (Test-Path $TempDirectory) {
-        Remove-Item $TempDirectory -Recurse -Force
+    if (
+        $TempDirectory -and
+        (Test-Path $TempDirectory)
+    ) {
+        Remove-Item `
+            -Path $TempDirectory `
+            -Recurse `
+            -Force `
+            -ErrorAction SilentlyContinue
     }
+
+    Wait-ForScamCheckExit
 }
